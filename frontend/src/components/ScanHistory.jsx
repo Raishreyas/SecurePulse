@@ -3,9 +3,6 @@ import {
   Box,
   Typography,
   Button,
-  Card,
-  CardContent,
-  Chip,
   CircularProgress,
   Alert,
   Tooltip,
@@ -14,7 +11,7 @@ import {
   Select,
   FormControl,
   InputLabel,
-  Stack,
+  Collapse,
 } from '@mui/material';
 import { getRepositories, listScans, triggerScan, ApiError } from '../api/client';
 import ScanSummary from './ScanSummary';
@@ -29,23 +26,23 @@ const SCAN_STATUSES = [
   { value: 'failed', label: 'Failed' },
 ];
 
-const STATUS_CHIP = {
-  queued:    { label: 'Queued',    color: 'default' },
-  running:   { label: 'Running',   color: 'info' },
-  completed: { label: 'Completed', color: 'success' },
-  failed:    { label: 'Failed',    color: 'error' },
+const STATUS_META = {
+  queued:    { label: 'Queued',    color: '#7a9cc0', bg: 'rgba(122, 156, 192, 0.10)', border: 'rgba(122, 156, 192, 0.25)' },
+  running:   { label: 'Running',   color: '#00d4ff', bg: 'rgba(0, 212, 255, 0.10)',   border: 'rgba(0, 212, 255, 0.28)' },
+  completed: { label: 'Completed', color: '#00e5a0', bg: 'rgba(0, 229, 160, 0.10)',   border: 'rgba(0, 229, 160, 0.25)' },
+  partial:   { label: 'Partial',   color: '#ffb800', bg: 'rgba(255, 184, 0, 0.10)',   border: 'rgba(255, 184, 0, 0.28)' },
+  failed:    { label: 'Failed',    color: '#ff2d55', bg: 'rgba(255, 45, 85, 0.10)',    border: 'rgba(255, 45, 85, 0.25)' },
 };
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── Helpers & Icons ──────────────────────────────────────────────────────────
 
-function formatDatetime(isoString) {
+function formatCompactDatetime(isoString) {
   if (!isoString) return null;
   try {
     return new Date(isoString).toLocaleString(undefined, {
-      year: 'numeric',
       month: 'short',
       day: 'numeric',
-      hour: '2-digit',
+      hour: 'numeric',
       minute: '2-digit',
     });
   } catch {
@@ -53,10 +50,88 @@ function formatDatetime(isoString) {
   }
 }
 
+function formatDuration(startStr, endStr) {
+  if (!startStr || !endStr) return null;
+  try {
+    const start = new Date(startStr);
+    const end = new Date(endStr);
+    const seconds = Math.max(0, Math.round((end - start) / 1000));
+    if (seconds < 60) return `${seconds}s`;
+    const mins = Math.floor(seconds / 60);
+    const remSecs = seconds % 60;
+    return remSecs > 0 ? `${mins}m ${remSecs}s` : `${mins}m`;
+  } catch {
+    return null;
+  }
+}
+
+function summarizeScannerError(rawError) {
+  if (!rawError) return '';
+  const lower = rawError.toLowerCase();
+  if (lower.includes('too much memory') || lower.includes('max-memory') || lower.includes('pthread_create')) {
+    return 'Partial Scanner Failure: Memory or thread limit exceeded';
+  }
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Partial Scanner Failure: Scanner execution timed out';
+  }
+  const toolMatch = rawError.match(/partial scanner failure:\s*([a-z0-9_-]+)/i);
+  if (toolMatch) {
+    return `Partial Scanner Failure: ${toolMatch[1]} reported an error`;
+  }
+  return 'Scanner Error: Review diagnostic logs for details';
+}
+
 function RefreshIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="23 4 23 10 17 10" />
+      <polyline points="1 20 1 14 7 14" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+    </svg>
+  );
+}
+
+function PlayIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="5 3 19 12 5 21 5 3" />
+    </svg>
+  );
+}
+
+function ArrowRightIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="5" y1="12" x2="19" y2="12" />
+      <polyline points="12 5 19 12 12 19" />
+    </svg>
+  );
+}
+
+function WarningIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+      <line x1="12" y1="9" x2="12" y2="13" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </svg>
+  );
+}
+
+function ChevronIcon({ open }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      style={{ transform: open ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.15s ease' }}
+    >
+      <polyline points="6 9 12 15 18 9" />
     </svg>
   );
 }
@@ -64,108 +139,321 @@ function RefreshIcon() {
 // ── Scan Row Card ─────────────────────────────────────────────────────────────
 
 function ScanCard({ scan, repoLabel, onSelect }) {
-  const statusMeta = STATUS_CHIP[scan.status] || { label: scan.status, color: 'default' };
+  const [logsOpen, setLogsOpen] = useState(false);
+
+  const hasError = Boolean(scan.sanitized_error);
+  const effectiveStatus = scan.status === 'completed' && hasError ? 'partial' : scan.status;
+  const statusMeta = STATUS_META[effectiveStatus] || {
+    label: scan.status,
+    color: '#7a9cc0',
+    bg: 'rgba(255,255,255,0.05)',
+    border: 'rgba(255,255,255,0.12)',
+  };
+
   const isScanActive = scan.status === 'queued' || scan.status === 'running';
-  const createdAt = formatDatetime(scan.created_at);
-  const startedAt = formatDatetime(scan.started_at);
-  const completedAt = formatDatetime(scan.completed_at);
+  const finishedAt = formatCompactDatetime(scan.completed_at);
+  const startedAt = formatCompactDatetime(scan.started_at);
+  const queuedAt = formatCompactDatetime(scan.created_at);
+  const duration = formatDuration(scan.started_at, scan.completed_at);
+  const findingsCount = scan.findings_count ?? 0;
+  const errorSummary = hasError ? summarizeScannerError(scan.sanitized_error) : '';
+
+  let timestampLine = null;
+  if (finishedAt) {
+    timestampLine = duration
+      ? `Finished: ${finishedAt} (Duration: ${duration})`
+      : `Finished: ${finishedAt}`;
+  } else if (startedAt) {
+    timestampLine = `Started: ${startedAt}`;
+  } else if (queuedAt) {
+    timestampLine = `Queued: ${queuedAt}`;
+  }
 
   return (
-    <Card
+    <Box
+      onClick={() => onSelect && onSelect(scan.id)}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && onSelect) {
+          e.preventDefault();
+          onSelect(scan.id);
+        }
+      }}
       sx={{
-        px: 2,
-        py: 1.5,
-        '&:hover': { borderColor: 'primary.dark' },
-        transition: 'border-color 0.15s',
+        px: 2.5,
+        py: 2,
+        bgcolor: 'background.raised',
+        border: '1px solid',
+        borderColor: isScanActive
+          ? 'rgba(0, 212, 255, 0.24)'
+          : effectiveStatus === 'partial'
+          ? 'rgba(255, 184, 0, 0.18)'
+          : 'rgba(255, 255, 255, 0.07)',
+        borderRadius: '8px',
+        cursor: 'pointer',
+        transition: 'border-color 0.15s ease, background-color 0.15s ease',
+        '&:hover': {
+          borderColor: 'rgba(0, 212, 255, 0.35)',
+          bgcolor: 'rgba(0, 212, 255, 0.03)',
+        },
+        '&:focus-visible': {
+          outline: '2px solid #00d4ff',
+          outlineOffset: '2px',
+        },
       }}
     >
       <Box
         sx={{
           display: 'flex',
-          alignItems: 'flex-start',
+          alignItems: { xs: 'flex-start', sm: 'center' },
           justifyContent: 'space-between',
-          gap: 2,
-          flexWrap: 'wrap',
+          gap: { xs: 2, sm: 4 },
+          flexWrap: { xs: 'wrap', sm: 'nowrap' },
         }}
       >
-        {/* Left: identity and timestamps */}
-        <Box sx={{ minWidth: 0, flexGrow: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 0.5 }}>
-            <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+        {/* Left: identity, scannable timestamp, and concise error state */}
+        <Box sx={{ minWidth: 0, flex: { xs: '1 1 100%', sm: '1 1 0%' }, maxWidth: { sm: 760 } }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap', mb: 0.5 }}>
+            <Typography
+              variant="subtitle2"
+              sx={{
+                fontWeight: 600,
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.875rem',
+                color: 'text.primary',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
               Scan #{scan.id}
             </Typography>
-            <Chip
-              label={statusMeta.label}
-              color={statusMeta.color}
-              size="small"
-              icon={isScanActive ? <CircularProgress size={12} color="inherit" /> : undefined}
-              sx={{ height: 20, fontSize: 11 }}
-            />
+
+            {/* Status badge */}
+            <Box
+              sx={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 0.75,
+                px: 1,
+                py: 0.25,
+                borderRadius: '4px',
+                bgcolor: statusMeta.bg,
+                border: `1px solid ${statusMeta.border}`,
+              }}
+            >
+              <Box
+                component="span"
+                className={isScanActive ? 'sp-pulse' : undefined}
+                sx={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: '50%',
+                  bgcolor: statusMeta.color,
+                  flexShrink: 0,
+                }}
+              />
+              <Typography
+                variant="caption"
+                sx={{
+                  fontSize: '0.6875rem',
+                  fontWeight: 500,
+                  color: statusMeta.color,
+                  lineHeight: 1.2,
+                }}
+              >
+                {statusMeta.label}
+              </Typography>
+            </Box>
+
             {repoLabel && (
-              <Typography variant="caption" color="text.secondary">
+              <Typography
+                variant="caption"
+                sx={{
+                  fontFamily: '"JetBrains Mono", monospace',
+                  fontSize: '0.75rem',
+                  color: 'text.secondary',
+                }}
+              >
                 {repoLabel}
               </Typography>
             )}
           </Box>
 
-          <Stack spacing={0.25}>
-            {createdAt && (
-              <Typography variant="caption" color="text.secondary">
-                Queued: {createdAt}
-              </Typography>
-            )}
-            {startedAt && (
-              <Typography variant="caption" color="text.secondary">
-                Started: {startedAt}
-              </Typography>
-            )}
-            {completedAt && (
-              <Typography variant="caption" color="text.secondary">
-                Finished: {completedAt}
-              </Typography>
-            )}
-          </Stack>
-
-          {scan.sanitized_error && (
-            <Typography variant="caption" color="error.main" sx={{ mt: 0.5, display: 'block' }}>
-              {scan.sanitized_error}
+          {timestampLine && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{
+                display: 'block',
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.6875rem',
+              }}
+            >
+              {timestampLine}
             </Typography>
+          )}
+
+          {hasError && (
+            <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap' }}>
+              <Box
+                sx={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 0.75,
+                  color: scan.status === 'failed' ? '#ff6b80' : '#ffb800',
+                }}
+              >
+                <WarningIcon />
+                <Typography
+                  variant="caption"
+                  sx={{
+                    fontFamily: '"JetBrains Mono", monospace',
+                    fontSize: '0.75rem',
+                    fontWeight: 500,
+                    color: 'inherit',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  {errorSummary}
+                </Typography>
+              </Box>
+
+              <Button
+                size="small"
+                variant="text"
+                endIcon={<ChevronIcon open={logsOpen} />}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLogsOpen((prev) => !prev);
+                }}
+                sx={{
+                  py: 0,
+                  px: 0.75,
+                  minWidth: 'auto',
+                  fontSize: '0.6875rem',
+                  fontFamily: '"JetBrains Mono", monospace',
+                  color: 'text.secondary',
+                  '&:hover': { color: 'primary.main', bgcolor: 'rgba(0, 212, 255, 0.06)' },
+                }}
+              >
+                {logsOpen ? 'Hide Logs' : 'View Logs'}
+              </Button>
+            </Box>
           )}
         </Box>
 
-        {/* Right: findings count & actions */}
-        <Box sx={{ flexShrink: 0, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 1 }}>
-          <Box>
-            <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1 }}>
-              {scan.findings_count ?? 0}
+        {/* Right: findings metric badge & View Summary action */}
+        <Box
+          sx={{
+            flexShrink: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.5,
+          }}
+        >
+          <Box
+            sx={{
+              display: 'inline-flex',
+              alignItems: 'baseline',
+              gap: 0.75,
+              px: 1.5,
+              py: 0.625,
+              borderRadius: '6px',
+              bgcolor: 'rgba(255, 255, 255, 0.03)',
+              border: '1px solid rgba(255, 255, 255, 0.07)',
+            }}
+          >
+            <Typography
+              component="span"
+              sx={{
+                fontSize: '1rem',
+                fontWeight: 600,
+                lineHeight: 1,
+                fontFamily: '"JetBrains Mono", monospace',
+                fontVariantNumeric: 'tabular-nums',
+                color: findingsCount > 0 ? 'text.primary' : 'text.disabled',
+              }}
+            >
+              {findingsCount}
             </Typography>
-            <Typography variant="caption" color="text.secondary">
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+              sx={{ fontSize: '0.75rem', fontWeight: 400 }}
+            >
               findings
             </Typography>
           </Box>
+
           <Button
             size="small"
             variant="outlined"
-            onClick={() => onSelect && onSelect(scan.id)}
-            sx={{ fontSize: 11, py: 0.25, px: 1, minWidth: 'auto' }}
+            endIcon={<ArrowRightIcon />}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect && onSelect(scan.id);
+            }}
+            sx={{
+              fontSize: '0.75rem',
+              py: 0.625,
+              px: 1.5,
+              minWidth: 'auto',
+              borderColor: 'rgba(0, 212, 255, 0.22)',
+              whiteSpace: 'nowrap',
+            }}
           >
             View Summary
           </Button>
         </Box>
       </Box>
-    </Card>
+
+      {/* Expandable Diagnostic Log Panel */}
+      {hasError && (
+        <Collapse in={logsOpen} timeout="auto" unmountOnExit>
+          <Box
+            onClick={(e) => e.stopPropagation()}
+            sx={{
+              mt: 1.75,
+              p: 1.5,
+              borderRadius: '6px',
+              bgcolor: '#000814',
+              border: '1px solid rgba(255, 184, 0, 0.22)',
+              maxHeight: 160,
+              overflowY: 'auto',
+              cursor: 'text',
+            }}
+          >
+            <Typography
+              component="pre"
+              variant="caption"
+              sx={{
+                m: 0,
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.6875rem',
+                lineHeight: 1.55,
+                color: '#fda4af',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+              }}
+            >
+              {scan.sanitized_error}
+            </Typography>
+          </Box>
+        </Collapse>
+      )}
+    </Box>
   );
 }
 
 // ── Trigger Scan Panel ────────────────────────────────────────────────────────
 
-function TriggerScanPanel({ repositories, reposLoading, onScanTriggered }) {
+function TriggerScanPanel({ repositories, onScanTriggered }) {
   const [selectedRepoId, setSelectedRepoId] = useState('');
   const [triggering, setTriggering] = useState(false);
-  const [triggerMsg, setTriggerMsg] = useState(null); // { type: 'success'|'error', text: string }
+  const [triggerMsg, setTriggerMsg] = useState(null);
   const msgTimerRef = useRef(null);
 
-  // Cleanup timer on unmount
   useEffect(() => {
     return () => {
       if (msgTimerRef.current) clearTimeout(msgTimerRef.current);
@@ -200,20 +488,39 @@ function TriggerScanPanel({ repositories, reposLoading, onScanTriggered }) {
   };
 
   return (
-    <Card sx={{ mb: 3 }}>
-      <CardContent>
-        <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1.5 }}>
+    <Box
+      sx={{
+        mb: 2.5,
+        px: 2.5,
+        py: 1.75,
+        bgcolor: 'background.raised',
+        border: '1px solid rgba(0, 212, 255, 0.14)',
+        borderRadius: '8px',
+      }}
+    >
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: { xs: 'stretch', md: 'center' },
+          justifyContent: 'space-between',
+          gap: 2,
+          flexWrap: 'wrap',
+        }}
+      >
+        <Typography variant="subtitle2" sx={{ fontWeight: 600, color: 'text.primary', flexShrink: 0 }}>
           Trigger a New Scan
         </Typography>
+
         <Box
           sx={{
             display: 'flex',
-            gap: 2,
+            gap: 1.5,
             flexWrap: 'wrap',
-            alignItems: 'flex-start',
+            alignItems: 'center',
+            flexGrow: { xs: 1, md: 0 },
           }}
         >
-          <FormControl size="small" sx={{ minWidth: 260 }} disabled={triggering}>
+          <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 260 }, flexGrow: { xs: 1, sm: 0 } }} disabled={triggering}>
             <InputLabel id="trigger-repo-label">Select Repository</InputLabel>
             <Select
               labelId="trigger-repo-label"
@@ -228,37 +535,51 @@ function TriggerScanPanel({ repositories, reposLoading, onScanTriggered }) {
               ))}
             </Select>
           </FormControl>
+
           <Button
             variant="contained"
             size="small"
             onClick={handleTrigger}
             disabled={!selectedRepoId || triggering}
-            sx={{ minWidth: 140, alignSelf: 'center' }}
+            startIcon={!triggering ? <PlayIcon /> : undefined}
+            sx={{ minWidth: 132, height: 38 }}
           >
             {triggering ? <CircularProgress size={16} color="inherit" /> : 'Start Scan'}
           </Button>
-        </Box>
 
-        {repositories.length === 0 && (
-          <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-            No repositories registered. Add a repository in the Repositories tab first.
-          </Typography>
-        )}
-
-        {triggerMsg && (
-          <Alert
-            severity={triggerMsg.type}
-            sx={{ mt: 2 }}
-            onClose={() => {
-              if (msgTimerRef.current) clearTimeout(msgTimerRef.current);
-              setTriggerMsg(null);
+          <Typography
+            variant="caption"
+            sx={{
+              fontFamily: '"JetBrains Mono", monospace',
+              fontSize: '0.6875rem',
+              color: 'text.secondary',
+              whiteSpace: 'nowrap',
             }}
           >
-            {triggerMsg.text}
-          </Alert>
-        )}
-      </CardContent>
-    </Card>
+            Semgrep · OSV-Scanner · Gitleaks
+          </Typography>
+        </Box>
+      </Box>
+
+      {repositories.length === 0 && (
+        <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
+          No repositories registered. Add a repository in the Repositories tab first.
+        </Typography>
+      )}
+
+      {triggerMsg && (
+        <Alert
+          severity={triggerMsg.type}
+          sx={{ mt: 1.5 }}
+          onClose={() => {
+            if (msgTimerRef.current) clearTimeout(msgTimerRef.current);
+            setTriggerMsg(null);
+          }}
+        >
+          {triggerMsg.text}
+        </Alert>
+      )}
+    </Box>
   );
 }
 
@@ -266,7 +587,7 @@ function TriggerScanPanel({ repositories, reposLoading, onScanTriggered }) {
 
 function ScanHistory() {
   const [repos, setRepos] = useState([]);
-  const [repoMap, setRepoMap] = useState({});        // id -> { owner, name }
+  const [repoMap, setRepoMap] = useState({});
   const [reposLoading, setReposLoading] = useState(false);
   const [reposError, setReposError] = useState(null);
 
@@ -281,13 +602,10 @@ function ScanHistory() {
   // Selected scan for summary view
   const [selectedScanId, setSelectedScanId] = useState(null);
 
-  // In-flight guard to prevent overlapping scan requests
+  // In-flight guard
   const isFetchingScansRef = useRef(false);
 
-  // Determine whether any scan is currently queued or running
   const hasActiveScans = scans.some((s) => s.status === 'queued' || s.status === 'running');
-
-  // ── Fetch repositories ──────────────────────────────────────────────────────
 
   const fetchRepos = useCallback(async () => {
     setReposLoading(true);
@@ -307,8 +625,6 @@ function ScanHistory() {
       setReposLoading(false);
     }
   }, []);
-
-  // ── Fetch scans ─────────────────────────────────────────────────────────────
 
   const fetchScans = useCallback(async ({ silent = false } = {}) => {
     if (isFetchingScansRef.current) return;
@@ -336,8 +652,6 @@ function ScanHistory() {
     }
   }, [filterRepoId, filterStatus]);
 
-  // ── Initial load ────────────────────────────────────────────────────────────
-
   useEffect(() => {
     fetchRepos();
   }, [fetchRepos]);
@@ -346,9 +660,6 @@ function ScanHistory() {
     fetchScans();
   }, [fetchScans]);
 
-  // ── Active Scans Polling ────────────────────────────────────────────────────
-  // Poll scan history every 3 seconds while at least one scan has status queued or running.
-  // Stops automatically when all scans reach terminal states, or when viewing summary / unmount.
   useEffect(() => {
     if (!hasActiveScans || selectedScanId) return;
     const intervalId = setInterval(() => {
@@ -356,8 +667,6 @@ function ScanHistory() {
     }, 3000);
     return () => clearInterval(intervalId);
   }, [hasActiveScans, selectedScanId, fetchScans]);
-
-  // Re-fetch scans when filters change (fetchScans already has them as deps)
 
   const handleRefresh = () => {
     fetchRepos();
@@ -373,52 +682,32 @@ function ScanHistory() {
 
   if (selectedScanId) {
     return (
-      <ScanSummary
-        scanId={selectedScanId}
-        onBack={() => setSelectedScanId(null)}
-      />
+      <Box sx={{ maxWidth: 1280, mx: 'auto' }}>
+        <ScanSummary
+          scanId={selectedScanId}
+          onBack={() => setSelectedScanId(null)}
+        />
+      </Box>
     );
   }
 
   return (
-    <Box>
+    <Box className="sp-fade-in" sx={{ maxWidth: 1280, mx: 'auto' }}>
       {/* Header row */}
-      <Box
-        sx={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          mb: 2,
-          gap: 2,
-          flexWrap: 'wrap',
-        }}
-      >
-        <Typography variant="h5" sx={{ fontWeight: 600 }}>
+      <Box sx={{ mb: 2.5 }}>
+        <Typography variant="h5" sx={{ fontWeight: 600, letterSpacing: '-0.01em', mb: 0.25 }}>
           Scans &amp; History
-          {!isLoading && scans.length > 0 && (
-            <Typography component="span" variant="body2" color="text.secondary" sx={{ ml: 1.5 }}>
-              {scans.length} scan{scans.length !== 1 ? 's' : ''}
-            </Typography>
-          )}
         </Typography>
-
-        <Tooltip title="Refresh">
-          <span>
-            <IconButton
-              onClick={handleRefresh}
-              disabled={isLoading}
-              size="small"
-              sx={{ border: 1, borderColor: 'divider' }}
-              aria-label="Refresh scans"
-            >
-              {isLoading ? (
-                <CircularProgress size={16} color="inherit" />
-              ) : (
-                <RefreshIcon />
-              )}
-            </IconButton>
-          </span>
-        </Tooltip>
+        {!isLoading && scans.length > 0 && (
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ fontFamily: '"JetBrains Mono", monospace' }}
+          >
+            {scans.length} scan{scans.length !== 1 ? 's' : ''}
+            {hasActiveScans ? ' · live polling active' : ''}
+          </Typography>
+        )}
       </Box>
 
       {/* Trigger panel */}
@@ -426,55 +715,7 @@ function ScanHistory() {
         <TriggerScanPanel repositories={repos} onScanTriggered={fetchScans} />
       )}
 
-      {/* Filters */}
-      <Box sx={{ display: 'flex', gap: 2, mb: 2.5, flexWrap: 'wrap', alignItems: 'center' }}>
-        <FormControl size="small" sx={{ minWidth: 200 }}>
-          <InputLabel id="filter-repo-label">Repository</InputLabel>
-          <Select
-            labelId="filter-repo-label"
-            value={filterRepoId}
-            label="Repository"
-            onChange={(e) => setFilterRepoId(e.target.value)}
-          >
-            <MenuItem value="">All Repositories</MenuItem>
-            {repos.map((repo) => (
-              <MenuItem key={repo.id} value={repo.id}>
-                {repo.owner}/{repo.name}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-
-        <FormControl size="small" sx={{ minWidth: 160 }}>
-          <InputLabel id="filter-status-label">Status</InputLabel>
-          <Select
-            labelId="filter-status-label"
-            value={filterStatus}
-            label="Status"
-            onChange={(e) => setFilterStatus(e.target.value)}
-          >
-            {SCAN_STATUSES.map((s) => (
-              <MenuItem key={s.value} value={s.value}>
-                {s.label}
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-
-        {(filterRepoId || filterStatus) && (
-          <Button
-            size="small"
-            color="inherit"
-            variant="outlined"
-            onClick={() => { setFilterRepoId(''); setFilterStatus(''); }}
-            sx={{ height: 40 }}
-          >
-            Clear filters
-          </Button>
-        )}
-      </Box>
-
-      {/* Repositories error */}
+      {/* Errors */}
       {reposError && (
         <Alert
           severity="error"
@@ -489,7 +730,6 @@ function ScanHistory() {
         </Alert>
       )}
 
-      {/* Scans error */}
       {scansError && (
         <Alert
           severity="error"
@@ -504,39 +744,136 @@ function ScanHistory() {
         </Alert>
       )}
 
-      {/* Loading state (initial only — no existing items yet) */}
+      {/* Dedicated Toolbar attached to Scan List */}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 1.5,
+          flexWrap: 'wrap',
+          px: 2,
+          py: 1.25,
+          mb: 1.5,
+          bgcolor: 'background.paper',
+          border: '1px solid rgba(255, 255, 255, 0.07)',
+          borderRadius: '8px',
+        }}
+      >
+        <Typography
+          variant="caption"
+          color="text.secondary"
+          sx={{ fontFamily: '"JetBrains Mono", monospace', fontWeight: 500 }}
+        >
+          Scan History ({scans.length})
+        </Typography>
+
+        <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap', alignItems: 'center', ml: 'auto' }}>
+          <FormControl size="small" sx={{ minWidth: { xs: 140, sm: 190 } }}>
+            <InputLabel id="filter-repo-label">Repository</InputLabel>
+            <Select
+              labelId="filter-repo-label"
+              value={filterRepoId}
+              label="Repository"
+              onChange={(e) => setFilterRepoId(e.target.value)}
+            >
+              <MenuItem value="">All Repositories</MenuItem>
+              {repos.map((repo) => (
+                <MenuItem key={repo.id} value={repo.id}>
+                  {repo.owner}/{repo.name}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          <FormControl size="small" sx={{ minWidth: { xs: 120, sm: 150 } }}>
+            <InputLabel id="filter-status-label">Status</InputLabel>
+            <Select
+              labelId="filter-status-label"
+              value={filterStatus}
+              label="Status"
+              onChange={(e) => setFilterStatus(e.target.value)}
+            >
+              {SCAN_STATUSES.map((s) => (
+                <MenuItem key={s.value} value={s.value}>
+                  {s.label}
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+
+          {(filterRepoId || filterStatus) && (
+            <Button
+              size="small"
+              color="inherit"
+              variant="outlined"
+              onClick={() => { setFilterRepoId(''); setFilterStatus(''); }}
+              sx={{ height: 36 }}
+            >
+              Clear
+            </Button>
+          )}
+
+          <Tooltip title="Refresh scans">
+            <span>
+              <IconButton
+                onClick={handleRefresh}
+                disabled={isLoading}
+                size="small"
+                aria-label="Refresh scans"
+                sx={{ border: '1px solid rgba(255,255,255,0.08)', width: 36, height: 36 }}
+              >
+                {isLoading ? (
+                  <CircularProgress size={14} color="inherit" />
+                ) : (
+                  <RefreshIcon />
+                )}
+              </IconButton>
+            </span>
+          </Tooltip>
+        </Box>
+      </Box>
+
+      {/* Loading state */}
       {scansLoading && scans.length === 0 && (
-        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
-          <CircularProgress />
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }}>
+          <CircularProgress size={28} />
         </Box>
       )}
 
       {/* Empty state */}
       {!scansLoading && !scansError && scans.length === 0 && (
-        <Card>
-          <CardContent sx={{ textAlign: 'center', py: 6 }}>
-            <Typography variant="body1" color="text.secondary">
-              {filterRepoId || filterStatus
-                ? 'No scans match the selected filters.'
-                : 'No scans have been run yet. Trigger a scan above to get started.'}
-            </Typography>
-            {(filterRepoId || filterStatus) && (
-              <Button
-                size="small"
-                variant="outlined"
-                sx={{ mt: 2 }}
-                onClick={() => { setFilterRepoId(''); setFilterStatus(''); }}
-              >
-                Clear filters
-              </Button>
-            )}
-          </CardContent>
-        </Card>
+        <Box
+          sx={{
+            textAlign: 'center',
+            py: 8,
+            px: 4,
+            bgcolor: 'background.raised',
+            border: '1px solid rgba(255,255,255,0.06)',
+            borderRadius: '10px',
+          }}
+        >
+          <Typography variant="body2" color="text.secondary">
+            {filterRepoId || filterStatus
+              ? 'No scans match the selected filters.'
+              : 'No scans have been run yet. Trigger a scan above to get started.'}
+          </Typography>
+          {(filterRepoId || filterStatus) && (
+            <Button
+              size="small"
+              variant="outlined"
+              sx={{ mt: 2 }}
+              onClick={() => { setFilterRepoId(''); setFilterStatus(''); }}
+            >
+              Clear filters
+            </Button>
+          )}
+        </Box>
       )}
 
       {/* Scan list */}
       {scans.length > 0 && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
           {scans.map((scan) => (
             <ScanCard
               key={scan.id}
@@ -552,4 +889,3 @@ function ScanHistory() {
 }
 
 export default ScanHistory;
-

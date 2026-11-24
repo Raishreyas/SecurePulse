@@ -1,10 +1,8 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   Box,
   Typography,
   Button,
-  Card,
-  CardContent,
   Chip,
   CircularProgress,
   Alert,
@@ -21,31 +19,96 @@ import {
   MenuItem,
   FormControl,
   InputLabel,
+  TextField,
+  InputAdornment,
+  Tooltip,
   Link,
   Stack,
-  Divider,
 } from '@mui/material';
 import { getScanFindings, ApiError } from '../api/client';
 
-// ── Icons (Inline SVG) ────────────────────────────────────────────────────────
+// ── Icons ────────────────────────────────────────────────────────────────────
 
 function ChevronDownIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="6 9 12 15 18 9" />
     </svg>
   );
 }
 
 function ChevronUpIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-      <path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z" />
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="18 15 12 9 6 15" />
     </svg>
   );
 }
 
-// ── Constants & Helpers ───────────────────────────────────────────────────────
+function SearchIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </svg>
+  );
+}
+
+function CopyIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#00e5a0" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="20 6 9 17 4 12" />
+    </svg>
+  );
+}
+
+// ── Inline Copy Button ───────────────────────────────────────────────────────
+
+function CopyValueButton({ value, label }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async (e) => {
+    e.stopPropagation();
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(String(value));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  return (
+    <Tooltip title={copied ? 'Copied' : `Copy ${label}`}>
+      <IconButton
+        size="small"
+        onClick={handleCopy}
+        aria-label={`Copy ${label}`}
+        sx={{
+          p: 0.375,
+          color: copied ? '#00e5a0' : 'text.secondary',
+          opacity: copied ? 1 : 0.7,
+          flexShrink: 0,
+          '&:hover': { opacity: 1, color: 'primary.main', bgcolor: 'rgba(0, 212, 255, 0.08)' },
+        }}
+      >
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+// ── Constants & Helpers ──────────────────────────────────────────────────────
 
 const PAGE_SIZE = 25;
 
@@ -60,12 +123,12 @@ const SEVERITY_OPTIONS = [
 ];
 
 const SEVERITY_CONFIG = {
-  critical: { label: 'Critical', color: '#ef4444' },
-  high:     { label: 'High',     color: '#f97316' },
-  medium:   { label: 'Medium',   color: '#f59e0b' },
-  low:      { label: 'Low',      color: '#06b6d4' },
-  info:     { label: 'Info',     color: '#94a3b8' },
-  unknown:  { label: 'Unknown',  color: '#64748b' },
+  critical: { label: 'Critical', color: '#ff2d55' },
+  high:     { label: 'High',     color: '#ff6b2b' },
+  medium:   { label: 'Medium',   color: '#ffb800' },
+  low:      { label: 'Low',      color: '#00d4ff' },
+  info:     { label: 'Info',     color: '#8da4c4' },
+  unknown:  { label: 'Unknown',  color: '#8da4c4' },
 };
 
 const SCANNER_NAMES = {
@@ -92,12 +155,15 @@ function formatLocation(filePath, startLine, endLine) {
   return `${filePath}:${startLine}`;
 }
 
-// ── Collapsible Finding Row ───────────────────────────────────────────────────
+// ── Collapsible Finding Row ──────────────────────────────────────────────────
 
 function FindingRow({ finding }) {
   const [open, setOpen] = useState(false);
 
-  const sevMeta = SEVERITY_CONFIG[finding.severity] || { label: finding.severity || 'Unknown', color: '#64748b' };
+  const sevMeta = SEVERITY_CONFIG[finding.severity] || {
+    label: finding.severity || 'Unknown',
+    color: '#8da4c4',
+  };
   const scannerLabel = SCANNER_NAMES[finding.scanner_name] || finding.scanner_name || 'Scanner';
   const locationStr = formatLocation(finding.file_path, finding.start_line, finding.end_line);
 
@@ -108,11 +174,12 @@ function FindingRow({ finding }) {
         onClick={() => setOpen(!open)}
         sx={{
           cursor: 'pointer',
-          '& > *': { borderBottom: open ? 'none' : '1px solid rgba(255, 255, 255, 0.08)' },
-          bgcolor: open ? 'rgba(255, 255, 255, 0.02)' : 'inherit',
+          '& > *': { borderBottom: open ? 'none' : '1px solid rgba(255, 255, 255, 0.06)' },
+          bgcolor: open ? 'rgba(0, 212, 255, 0.04)' : 'inherit',
+          transition: 'background-color 0.1s ease',
         }}
       >
-        <TableCell sx={{ width: 44, px: 1, py: 1 }}>
+        <TableCell sx={{ width: 40, px: 1, py: 1.25, verticalAlign: 'top' }}>
           <IconButton
             size="small"
             aria-label={open ? 'Collapse finding details' : 'Expand finding details'}
@@ -120,56 +187,85 @@ function FindingRow({ finding }) {
               e.stopPropagation();
               setOpen(!open);
             }}
+            sx={{
+              color: open ? 'primary.main' : 'text.secondary',
+              p: 0.5,
+              '&:hover': { color: 'text.primary' },
+            }}
           >
             {open ? <ChevronUpIcon /> : <ChevronDownIcon />}
           </IconButton>
         </TableCell>
 
-        <TableCell sx={{ py: 1.25, width: 100 }}>
-          <Chip
-            label={sevMeta.label}
-            size="small"
+        <TableCell sx={{ py: 1.25, width: 108, verticalAlign: 'top' }}>
+          <Box
             sx={{
-              fontWeight: 700,
-              fontSize: 11,
-              height: 22,
-              bgcolor: `${sevMeta.color}22`,
-              color: sevMeta.color,
-              border: `1px solid ${sevMeta.color}55`,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 0.75,
+              px: 1,
+              py: 0.25,
+              borderRadius: '4px',
+              bgcolor: `${sevMeta.color}16`,
+              border: `1px solid ${sevMeta.color}38`,
             }}
-          />
+          >
+            <Box sx={{ width: 5, height: 5, borderRadius: '50%', bgcolor: sevMeta.color }} />
+            <Typography
+              variant="caption"
+              sx={{
+                fontSize: '0.6875rem',
+                fontWeight: 500,
+                color: sevMeta.color,
+                lineHeight: 1.2,
+              }}
+            >
+              {sevMeta.label}
+            </Typography>
+          </Box>
         </TableCell>
 
-        <TableCell sx={{ py: 1.25, width: 110, whiteSpace: 'nowrap' }}>
-          <Typography variant="body2" sx={{ fontWeight: 500 }}>
+        <TableCell sx={{ py: 1.25, width: 112, whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+          <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '0.8125rem' }}>
             {scannerLabel}
           </Typography>
         </TableCell>
 
-        <TableCell sx={{ py: 1.25, maxWidth: 180 }}>
-          <Typography
-            variant="body2"
-            sx={{
-              fontFamily: 'monospace',
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-            title={finding.rule_id}
-          >
-            {finding.rule_id}
-          </Typography>
+        {/* Rule ID — wraps cleanly with inline copy action */}
+        <TableCell sx={{ py: 1.25, minWidth: 160, maxWidth: 240, verticalAlign: 'top' }}>
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
+            <Typography
+              variant="body2"
+              sx={{
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+                color: 'text.primary',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-word',
+                lineHeight: 1.45,
+                flexGrow: 1,
+              }}
+            >
+              {finding.rule_id}
+            </Typography>
+            <CopyValueButton value={finding.rule_id} label="Rule ID" />
+          </Box>
         </TableCell>
 
-        <TableCell sx={{ py: 1.25, maxWidth: 300 }}>
+        {/* Message — wraps up to 2 lines instead of hiding behind 1-line ellipsis */}
+        <TableCell sx={{ py: 1.25, minWidth: 220, maxWidth: 380, verticalAlign: 'top' }}>
           <Typography
             variant="body2"
             sx={{
+              fontSize: '0.8125rem',
+              color: 'text.primary',
+              lineHeight: 1.45,
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
               overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              overflowWrap: 'anywhere',
             }}
             title={finding.message}
           >
@@ -177,79 +273,152 @@ function FindingRow({ finding }) {
           </Typography>
         </TableCell>
 
-        <TableCell sx={{ py: 1.25, maxWidth: 220 }}>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{
-              fontFamily: 'monospace',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              display: 'block',
-            }}
-            title={locationStr}
-          >
-            {locationStr}
-          </Typography>
+        {/* Location — left-aligned monospace with inline copy action */}
+        <TableCell sx={{ py: 1.25, minWidth: 160, maxWidth: 240, textAlign: 'left', verticalAlign: 'top' }}>
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5 }}>
+            <Typography
+              variant="caption"
+              sx={{
+                fontFamily: '"JetBrains Mono", monospace',
+                fontSize: '0.75rem',
+                color: 'text.secondary',
+                fontVariantNumeric: 'tabular-nums',
+                overflowWrap: 'anywhere',
+                wordBreak: 'break-all',
+                lineHeight: 1.45,
+                flexGrow: 1,
+                textAlign: 'left',
+              }}
+            >
+              {locationStr}
+            </Typography>
+            {locationStr !== '—' && <CopyValueButton value={locationStr} label="location" />}
+          </Box>
         </TableCell>
       </TableRow>
 
       {/* Expanded Details Row */}
-      <TableRow sx={{ bgcolor: 'rgba(255, 255, 255, 0.02)' }}>
-        <TableCell colSpan={6} sx={{ py: 0, px: 2, borderBottom: '1px solid rgba(255, 255, 255, 0.08)' }}>
+      <TableRow sx={{ bgcolor: '#060f22' }}>
+        <TableCell colSpan={6} sx={{ py: 0, px: 2, borderBottom: '1px solid rgba(0, 212, 255, 0.12)' }}>
           <Collapse in={open} timeout="auto" unmountOnExit>
-            <Box sx={{ py: 2, px: 1 }}>
+            <Box
+              sx={{
+                py: 2.5,
+                px: 1,
+                position: { xs: 'sticky', md: 'static' },
+                left: 0,
+                maxWidth: { xs: 'calc(100vw - 88px)', md: '100%' },
+                boxSizing: 'border-box',
+              }}
+            >
               <Grid container spacing={2}>
-                {/* Finding Details */}
                 <Grid item xs={12}>
-                  <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                  <Typography
+                    variant="subtitle2"
+                    sx={{
+                      fontWeight: 600,
+                      mb: 0.75,
+                      fontSize: '0.875rem',
+                      overflowWrap: 'anywhere',
+                      wordBreak: 'break-word',
+                    }}
+                  >
                     {finding.message}
                   </Typography>
 
                   {finding.description && finding.description !== finding.message && (
-                    <Typography variant="body2" color="text.secondary" sx={{ mb: 1, whiteSpace: 'pre-wrap' }}>
+                    <Typography
+                      variant="body2"
+                      color="text.secondary"
+                      sx={{
+                        mb: 1.75,
+                        whiteSpace: 'pre-wrap',
+                        lineHeight: 1.55,
+                        overflowWrap: 'anywhere',
+                        wordBreak: 'break-word',
+                      }}
+                    >
                       {finding.description}
                     </Typography>
                   )}
 
-                  <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', my: 1 }}>
-                    <Typography variant="caption" color="text.secondary">
-                      Rule ID:{' '}
-                      <Typography component="span" variant="caption" sx={{ fontFamily: 'monospace', fontWeight: 600 }}>
+                  {/* Metadata Strip */}
+                  <Box
+                    sx={{
+                      display: 'flex',
+                      gap: { xs: 1.5, sm: 2.5 },
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      p: 1.25,
+                      borderRadius: '6px',
+                      bgcolor: 'rgba(0, 0, 0, 0.25)',
+                      border: '1px solid rgba(255, 255, 255, 0.06)',
+                      my: 1.25,
+                    }}
+                  >
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', minWidth: 0 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Rule ID
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          fontFamily: '"JetBrains Mono", monospace',
+                          fontWeight: 500,
+                          color: 'primary.light',
+                          overflowWrap: 'anywhere',
+                          wordBreak: 'break-all',
+                        }}
+                      >
                         {finding.rule_id}
                       </Typography>
-                    </Typography>
+                      <CopyValueButton value={finding.rule_id} label="Rule ID" />
+                    </Box>
 
-                    <Typography variant="caption" color="text.secondary">
-                      Scanner:{' '}
-                      <Typography component="span" variant="caption" sx={{ fontWeight: 600 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Scanner
+                      </Typography>
+                      <Typography variant="caption" sx={{ fontWeight: 500, color: 'text.primary' }}>
                         {scannerLabel}
                       </Typography>
-                    </Typography>
+                    </Box>
 
-                    <Typography variant="caption" color="text.secondary">
-                      Location:{' '}
-                      <Typography component="span" variant="caption" sx={{ fontFamily: 'monospace' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', minWidth: 0 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Location
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        sx={{
+                          fontFamily: '"JetBrains Mono", monospace',
+                          color: 'text.primary',
+                          overflowWrap: 'anywhere',
+                          wordBreak: 'break-all',
+                        }}
+                      >
                         {locationStr}
                       </Typography>
-                    </Typography>
+                      {locationStr !== '—' && <CopyValueButton value={locationStr} label="location" />}
+                    </Box>
 
                     {finding.confidence && (
-                      <Typography variant="caption" color="text.secondary">
-                        Confidence:{' '}
-                        <Typography component="span" variant="caption" sx={{ fontWeight: 600 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                        <Typography variant="caption" color="text.secondary">
+                          Confidence
+                        </Typography>
+                        <Typography variant="caption" sx={{ fontWeight: 500, color: 'text.primary' }}>
                           {finding.confidence}
                         </Typography>
-                      </Typography>
+                      </Box>
                     )}
                   </Box>
 
                   {/* CWE tags */}
                   {finding.cwe && Array.isArray(finding.cwe) && finding.cwe.length > 0 && (
-                    <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center', my: 1 }}>
+                    <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center', my: 1.25 }}>
                       <Typography variant="caption" color="text.secondary">
-                        CWE:
+                        CWE
                       </Typography>
                       {finding.cwe.map((cweId, idx) => (
                         <Chip
@@ -257,7 +426,18 @@ function FindingRow({ finding }) {
                           label={cweId}
                           size="small"
                           variant="outlined"
-                          sx={{ height: 20, fontSize: 11 }}
+                          sx={{
+                            height: 'auto',
+                            minHeight: 20,
+                            maxWidth: '100%',
+                            py: 0.25,
+                            '& .MuiChip-label': { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+                            fontSize: '0.6875rem',
+                            fontFamily: '"JetBrains Mono", monospace',
+                            borderColor: 'rgba(157, 78, 221, 0.35)',
+                            color: '#c77dff',
+                            bgcolor: 'rgba(157, 78, 221, 0.08)',
+                          }}
                         />
                       ))}
                     </Box>
@@ -265,39 +445,76 @@ function FindingRow({ finding }) {
 
                   {/* Fingerprint */}
                   {finding.fingerprint && (
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                      Fingerprint:{' '}
-                      <Typography component="span" variant="caption" sx={{ fontFamily: 'monospace', color: 'text.primary' }}>
-                        {finding.fingerprint}
+                    <Box sx={{ mt: 1 }}>
+                      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                        Fingerprint:{' '}
+                        <Typography
+                          component="span"
+                          variant="caption"
+                          sx={{
+                            fontFamily: '"JetBrains Mono", monospace',
+                            color: 'text.primary',
+                            fontSize: '0.6875rem',
+                            wordBreak: 'break-all',
+                          }}
+                        >
+                          {finding.fingerprint}
+                        </Typography>
                       </Typography>
-                    </Typography>
+                    </Box>
                   )}
                 </Grid>
 
-                {/* Code Snippet */}
+                {/* Code Snippet — Terminal Viewport */}
                 {finding.code_snippet && (
                   <Grid item xs={12}>
-                    <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary', display: 'block', mb: 0.5 }}>
-                      Code Snippet:
-                    </Typography>
                     <Box
-                      component="pre"
                       sx={{
-                        p: 1.5,
-                        borderRadius: 1,
-                        bgcolor: 'background.default',
-                        border: 1,
-                        borderColor: 'divider',
-                        fontFamily: 'monospace',
-                        fontSize: '0.8rem',
-                        overflowX: 'auto',
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                        m: 0,
-                        color: 'text.primary',
+                        borderRadius: '6px',
+                        border: '1px solid rgba(0, 212, 255, 0.14)',
+                        bgcolor: '#000814',
+                        overflow: 'hidden',
                       }}
                     >
-                      {finding.code_snippet}
+                      <Box
+                        sx={{
+                          px: 1.5,
+                          py: 0.75,
+                          borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                          bgcolor: 'rgba(0, 212, 255, 0.04)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            fontFamily: '"JetBrains Mono", monospace',
+                            fontSize: '0.6875rem',
+                            color: 'text.secondary',
+                          }}
+                        >
+                          Code Snippet · {locationStr}
+                        </Typography>
+                      </Box>
+                      <Box
+                        component="pre"
+                        sx={{
+                          p: 1.5,
+                          fontFamily: '"JetBrains Mono", monospace',
+                          fontSize: '0.75rem',
+                          lineHeight: 1.5,
+                          overflowX: 'auto',
+                          maxHeight: 220,
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                          m: 0,
+                          color: 'text.primary',
+                        }}
+                      >
+                        {finding.code_snippet}
+                      </Box>
                     </Box>
                   </Grid>
                 )}
@@ -306,7 +523,7 @@ function FindingRow({ finding }) {
                 {finding.references && Array.isArray(finding.references) && finding.references.length > 0 && (
                   <Grid item xs={12}>
                     <Typography variant="caption" sx={{ fontWeight: 600, color: 'text.secondary', display: 'block', mb: 0.5 }}>
-                      References:
+                      References
                     </Typography>
                     <Stack spacing={0.5}>
                       {finding.references.map((ref, idx) => {
@@ -320,12 +537,18 @@ function FindingRow({ finding }) {
                             rel="noopener noreferrer"
                             variant="caption"
                             underline="hover"
-                            sx={{ wordBreak: 'break-all', display: 'inline-block' }}
+                            sx={{
+                              color: 'primary.main',
+                              wordBreak: 'break-all',
+                              display: 'inline-block',
+                              fontSize: '0.75rem',
+                              fontFamily: '"JetBrains Mono", monospace',
+                            }}
                           >
                             {ref}
                           </Link>
                         ) : (
-                          <Typography key={idx} variant="caption" color="text.secondary" sx={{ wordBreak: 'break-all' }}>
+                          <Typography key={idx} variant="caption" color="text.secondary" sx={{ wordBreak: 'break-all', fontSize: '0.75rem' }}>
                             {ref}
                           </Typography>
                         );
@@ -342,7 +565,7 @@ function FindingRow({ finding }) {
   );
 }
 
-// ── Main FindingsTable Component ──────────────────────────────────────────────
+// ── Main FindingsTable Component ─────────────────────────────────────────────
 
 function FindingsTable({ scanId, scanStatus = 'completed' }) {
   const [findings, setFindings] = useState([]);
@@ -350,13 +573,12 @@ function FindingsTable({ scanId, scanStatus = 'completed' }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [severity, setSeverity] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [hasMore, setHasMore] = useState(false);
   const [offset, setOffset] = useState(0);
 
-  // In-flight guard to prevent overlapping finding requests
   const isFetchingRef = useRef(false);
 
-  // Reset pagination and findings when scanId changes to prevent stale data
   useEffect(() => {
     setFindings([]);
     setOffset(0);
@@ -364,7 +586,6 @@ function FindingsTable({ scanId, scanStatus = 'completed' }) {
     setError(null);
   }, [scanId]);
 
-  // Fetch initial page when scanId, severity filter, or scanStatus changes
   const fetchInitialFindings = useCallback(async () => {
     if (!scanId) return;
     if (scanStatus === 'queued' || scanStatus === 'running') {
@@ -401,7 +622,6 @@ function FindingsTable({ scanId, scanStatus = 'completed' }) {
     fetchInitialFindings();
   }, [fetchInitialFindings]);
 
-  // Handle Load More
   const handleLoadMore = async () => {
     if (loadingMore || !hasMore || !scanId || isFetchingRef.current) return;
     isFetchingRef.current = true;
@@ -425,159 +645,226 @@ function FindingsTable({ scanId, scanStatus = 'completed' }) {
     }
   };
 
-  return (
-    <Card sx={{ mt: 3 }}>
-      <CardContent sx={{ pb: 2 }}>
-        {/* Header & Filter Controls */}
-        <Box
-          sx={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            mb: 2,
-            flexWrap: 'wrap',
-            gap: 2,
-          }}
-        >
-          <Box>
-            <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-              Scan Findings
-            </Typography>
-            <Typography variant="caption" color="text.secondary">
-              Inspect line-by-line normalized scanner findings and code locations.
-            </Typography>
-          </Box>
+  const filteredFindings = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return findings;
+    return findings.filter((f) => {
+      const ruleId = (f.rule_id || '').toLowerCase();
+      const msg = (f.message || '').toLowerCase();
+      const filePath = (f.file_path || '').toLowerCase();
+      const scanner = (f.scanner_name || '').toLowerCase();
+      const cweList = Array.isArray(f.cwe) ? f.cwe.join(' ').toLowerCase() : '';
+      return (
+        ruleId.includes(q) ||
+        msg.includes(q) ||
+        filePath.includes(q) ||
+        scanner.includes(q) ||
+        cweList.includes(q)
+      );
+    });
+  }, [findings, searchQuery]);
 
-          <FormControl size="small" sx={{ minWidth: 170 }}>
-            <InputLabel id="findings-severity-filter-label">Severity Filter</InputLabel>
+  return (
+    <Box
+      sx={{
+        p: 2.5,
+        bgcolor: 'background.raised',
+        borderRadius: '8px',
+        border: '1px solid rgba(255, 255, 255, 0.07)',
+      }}
+    >
+      {/* Header & Search/Filter Controls */}
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          mb: 2,
+          flexWrap: 'wrap',
+          gap: 2,
+        }}
+      >
+        <Box>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
+            Scan Findings
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            Click any row to inspect full context, code snippet, and references
+          </Typography>
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1.25, flexWrap: 'wrap', alignItems: 'center', width: { xs: '100%', sm: 'auto' } }}>
+          <TextField
+            size="small"
+            placeholder="Search CVE, rule ID, or file..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search findings"
+            sx={{ minWidth: { xs: '100%', sm: 230 }, flexGrow: { xs: 1, sm: 0 } }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start" sx={{ color: 'text.secondary' }}>
+                  <SearchIcon />
+                </InputAdornment>
+              ),
+              endAdornment: searchQuery ? (
+                <InputAdornment position="end">
+                  <Button
+                    size="small"
+                    onClick={() => setSearchQuery('')}
+                    sx={{ minWidth: 'auto', px: 0.5, py: 0, fontSize: '0.75rem', color: 'text.secondary' }}
+                  >
+                    Clear
+                  </Button>
+                </InputAdornment>
+              ) : null,
+            }}
+          />
+
+          <FormControl size="small" sx={{ minWidth: { xs: '100%', sm: 165 } }}>
+            <InputLabel id="findings-severity-filter-label" sx={{ fontSize: '0.8125rem' }}>Severity Filter</InputLabel>
             <Select
               labelId="findings-severity-filter-label"
               value={severity}
               label="Severity Filter"
               onChange={(e) => setSeverity(e.target.value)}
+              sx={{ fontSize: '0.8125rem' }}
             >
               {SEVERITY_OPTIONS.map((opt) => (
-                <MenuItem key={opt.value} value={opt.value}>
+                <MenuItem key={opt.value} value={opt.value} sx={{ fontSize: '0.8125rem' }}>
                   {opt.label}
                 </MenuItem>
               ))}
             </Select>
           </FormControl>
         </Box>
+      </Box>
 
-        {/* Error State */}
-        {error && (
-          <Alert
-            severity="error"
-            sx={{ mb: 2 }}
-            action={
-              <Button color="inherit" size="small" onClick={fetchInitialFindings}>
-                Retry
-              </Button>
-            }
+      {/* Error State */}
+      {error && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={fetchInitialFindings}>
+              Retry
+            </Button>
+          }
+        >
+          {error}
+        </Alert>
+      )}
+
+      {/* Initial Loading State */}
+      {loading && (
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: 6 }}>
+          <CircularProgress size={26} sx={{ mb: 1.5 }} />
+          <Typography variant="body2" color="text.secondary" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>
+            Loading findings...
+          </Typography>
+        </Box>
+      )}
+
+      {/* In-Progress State */}
+      {!loading && (scanStatus === 'queued' || scanStatus === 'running') && (
+        <Box sx={{ textAlign: 'center', py: 5 }}>
+          <CircularProgress size={24} sx={{ mb: 1.5 }} />
+          <Typography variant="body2" color="text.secondary">
+            Scan is currently {scanStatus}. Findings will appear here automatically once scanning completes.
+          </Typography>
+        </Box>
+      )}
+
+      {/* Empty State */}
+      {!loading && filteredFindings.length === 0 && !error && scanStatus !== 'queued' && scanStatus !== 'running' && (
+        <Box sx={{ textAlign: 'center', py: 5 }}>
+          <Typography variant="body2" color="text.secondary">
+            {scanStatus === 'failed'
+              ? 'No findings are available because the scan failed. Review the scanner diagnostics below for failure reasons.'
+              : searchQuery.trim()
+              ? `No loaded findings match "${searchQuery.trim()}".`
+              : severity
+              ? `No ${severity} findings detected in this scan.`
+              : 'No security findings were detected in this scan.'}
+          </Typography>
+          {(severity || searchQuery.trim()) && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => { setSeverity(''); setSearchQuery(''); }}
+              sx={{ mt: 1.5 }}
+            >
+              Clear filters
+            </Button>
+          )}
+        </Box>
+      )}
+
+      {/* Findings Table */}
+      {!loading && filteredFindings.length > 0 && (
+        <React.Fragment>
+          <TableContainer
+            sx={{
+              border: '1px solid rgba(0, 212, 255, 0.12)',
+              borderRadius: '6px',
+              bgcolor: 'background.paper',
+            }}
           >
-            {error}
-          </Alert>
-        )}
+            <Table size="small" aria-label="scan findings table">
+              <TableHead>
+                <TableRow>
+                  <TableCell sx={{ width: 40, px: 1 }} />
+                  <TableCell>Severity</TableCell>
+                  <TableCell>Scanner</TableCell>
+                  <TableCell>Rule ID</TableCell>
+                  <TableCell>Message</TableCell>
+                  <TableCell sx={{ textAlign: 'left' }}>Location</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {filteredFindings.map((finding) => (
+                  <FindingRow key={finding.id} finding={finding} />
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
 
-        {/* Initial Loading State */}
-        {loading && (
-          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', py: 6 }}>
-            <CircularProgress size={32} sx={{ mb: 1.5 }} />
-            <Typography variant="body2" color="text.secondary">
-              Loading findings...
+          {/* Pagination / Load More Bar */}
+          <Box
+            sx={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              mt: 2,
+              flexWrap: 'wrap',
+              gap: 1,
+            }}
+          >
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ fontFamily: '"JetBrains Mono", monospace', fontVariantNumeric: 'tabular-nums' }}
+            >
+              Showing {filteredFindings.length}
+              {searchQuery.trim() ? ` of ${findings.length} loaded` : ''} finding{filteredFindings.length !== 1 ? 's' : ''}
+              {severity ? ` (${severity})` : ''}
             </Typography>
-          </Box>
-        )}
 
-        {/* In-Progress State */}
-        {!loading && (scanStatus === 'queued' || scanStatus === 'running') && (
-          <Box sx={{ textAlign: 'center', py: 5 }}>
-            <CircularProgress size={28} sx={{ mb: 1.5 }} />
-            <Typography variant="body2" color="text.secondary">
-              Scan is currently {scanStatus}. Findings will appear here automatically once scanning completes.
-            </Typography>
-          </Box>
-        )}
-
-        {/* Empty State */}
-        {!loading && findings.length === 0 && !error && scanStatus !== 'queued' && scanStatus !== 'running' && (
-          <Box sx={{ textAlign: 'center', py: 5 }}>
-            <Typography variant="body2" color="text.secondary">
-              {scanStatus === 'failed'
-                ? 'No findings are available because the scan failed. Review the scanner execution details above for failure reasons.'
-                : severity
-                ? `No ${severity} findings detected in this scan.`
-                : 'No security findings were detected in this scan.'}
-            </Typography>
-            {severity && (
+            {hasMore && (
               <Button
-                size="small"
                 variant="outlined"
-                onClick={() => setSeverity('')}
-                sx={{ mt: 1.5 }}
+                size="small"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                sx={{ minWidth: 120 }}
               >
-                Clear severity filter
+                {loadingMore ? <CircularProgress size={14} color="inherit" /> : 'Load More'}
               </Button>
             )}
           </Box>
-        )}
-
-        {/* Findings Table */}
-        {!loading && findings.length > 0 && (
-          <React.Fragment>
-            <TableContainer sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
-              <Table size="small" aria-label="scan findings table">
-                <TableHead sx={{ bgcolor: 'rgba(255, 255, 255, 0.04)' }}>
-                  <TableRow>
-                    <TableCell sx={{ width: 44, px: 1 }} />
-                    <TableCell sx={{ fontWeight: 600 }}>Severity</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Scanner</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Rule ID</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Message</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>Location</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {findings.map((finding) => (
-                    <FindingRow key={finding.id} finding={finding} />
-                  ))}
-                </TableBody>
-              </Table>
-            </TableContainer>
-
-            {/* Pagination / Load More Bar */}
-            <Box
-              sx={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                mt: 2,
-                flexWrap: 'wrap',
-                gap: 1,
-              }}
-            >
-              <Typography variant="caption" color="text.secondary">
-                Showing {findings.length} finding{findings.length !== 1 ? 's' : ''}
-                {severity ? ` (${severity})` : ''}
-              </Typography>
-
-              {hasMore && (
-                <Button
-                  variant="outlined"
-                  size="small"
-                  onClick={handleLoadMore}
-                  disabled={loadingMore}
-                  sx={{ minWidth: 120 }}
-                >
-                  {loadingMore ? <CircularProgress size={16} color="inherit" /> : 'Load More'}
-                </Button>
-              )}
-            </Box>
-          </React.Fragment>
-        )}
-      </CardContent>
-    </Card>
+        </React.Fragment>
+      )}
+    </Box>
   );
 }
 
