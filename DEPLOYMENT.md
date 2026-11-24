@@ -9,34 +9,36 @@ SecurePulse is engineered for high defense-in-depth within a single-node archite
 ## 1. Deployment Architecture
 
 ```text
-┌────────────────────────────────────────────────────────────────────────┐
-│                        Controlled Private Network                      │
-│                                                                        │
-│   ┌───────────────────────────┐      ┌─────────────────────────────┐   │
-│   │   Administrator Browser   │      │    Reverse Proxy (Nginx)    │   │
-│   │   (React SPA, in-memory)  │ ──── │  - HTTPS Termination (443)  │   │
-│   └───────────────────────────┘      │  - Static Asset Delivery    │   │
-│                                      │  - Header Normalization     │   │
-│                                      └──────────────┬──────────────┘   │
-│                                                     │ Loopback / Private
-│                                                     ▼                  │
-│                                      ┌─────────────────────────────┐   │
-│                                      │    FastAPI / ASGI Backend   │   │
-│                                      │    (Uvicorn --workers 1)    │   │
-│                                      │    - Router Auth Guards     │   │
-│                                      │    - Security Headers (HSTS)│   │
-│                                      │    - In-Memory Rate Limiter │   │
-│                                      └──────────────┬──────────────┘   │
-│                                                     │                  │
-│                        ┌────────────────────────────┴───────────────┐  │
-│                        ▼                                            ▼  │
-│         ┌─────────────────────────────┐              ┌──────────────┴─┐│
-│         │   In-Process Scan Worker    │              │ SQLite Database││
-│         │   - ThreadPoolExecutor(w=1) │              │ - WAL Mode     ││
-│         │   - Semgrep, OSV, Gitleaks  │              │ - securepulse  ││
-│         │   - Subprocess Isolation    │              │   .db          ││
-│         └─────────────────────────────┘              └────────────────┘│
-└────────────────────────────────────────────────────────────────────────┘
++------------------------------------------------------------------------+
+|                        Controlled Private Network                      |
+|                                                                        |
+|   +---------------------------+      +-----------------------------+   |
+|   |   Administrator Browser   |      |    Reverse Proxy (Nginx)    |   |
+|   |   (React SPA, in-memory)  | ---- |  - HTTPS Termination (443)  |   |
+|   +---------------------------+      |  - Static Asset Delivery    |   |
+|                                      |  - Header Normalization     |   |
+|                                      +--------------+--------------+   |
+|                                                     | Loopback /       |
+|                                                     | Private          |
+|                                                     v                  |
+|                                      +-----------------------------+   |
+|                                      |    FastAPI / ASGI Backend   |   |
+|                                      |    (Uvicorn --workers 1)    |   |
+|                                      |    - Router Auth Guards     |   |
+|                                      |    - Security Headers (HSTS)|   |
+|                                      |    - In-Memory Rate Limiter |   |
+|                                      +--------------+--------------+   |
+|                                                     |                  |
+|                        +----------------------------+---------------+  |
+|                        |                                            |  |
+|                        v                                            v  |
+|         +-----------------------------+           +------------------+ |
+|         |   In-Process Scan Worker    |           | SQLite Database  | |
+|         |   - ThreadPoolExecutor(w=1) |           | - WAL Mode       | |
+|         |   - Semgrep, OSV, Gitleaks  |           | - securepulse.db | |
+|         |   - Subprocess Isolation    |           |   (file-backed)  | |
+|         +-----------------------------+           +------------------+ |
++------------------------------------------------------------------------+
 ```
 
 ### Component Model
@@ -291,19 +293,27 @@ gitleaks version        # Expected >= 8.18.0
 ```
 
 ### Built-in Safeguards
-- **Subprocess Isolation**: Executed using argument lists with `shell=False`.
-- **Environment Allowlisting**: Only essential environment variables (`PATH`, `SYSTEMROOT`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) are forwarded; the full parent process environment is not leaked.
-- **Timeouts**: Every scanner subprocess is governed by a 120-second timeout.
-- **Process Cleanup**: `kill_process_tree` terminates scanner child processes on timeout, error, or server shutdown.
+- **Subprocess Isolation**: Executed using explicit argument lists with `shell=False`.
+- **Environment Isolation & Variable Allowlists**: Scanner subprocesses do not inherit the full parent process environment, ensuring application secrets (`SECRET_KEY`, `JWT_SECRET_KEY`, database paths, and `GITHUB_TOKEN`) are never leaked. Environments are constructed explicitly:
+  - *Shared Base Variables*: All three adapters (`semgrep.py`, `osv.py`, `gitleaks.py`) initialize `PATH`, `SYSTEMROOT` (required on Windows for OS runtime DLL discovery), and `PYTHONIOENCODING="utf-8"`.
+  - *Scanner-Specific Variable*: Semgrep alone includes `SEMGREP_USER_AGENT_APPEND="SecurePulse"`.
+  - *Shared Forwarded Variables*: All three adapters inspect the parent environment and forward user/profile/temporary locations (`LOCALAPPDATA`, `APPDATA`, `USERPROFILE`, `TEMP`, `TMP`, `HOMEDRIVE`, `HOMEPATH`) to enable internal tool caching without broadening filesystem exposure.
+  - *Corporate/Campus Proxy Settings*: All three adapters forward `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (supporting both uppercase and lowercase environment variants) to permit outbound scanning through corporate or university network proxies when configured.
+- **Subprocess Timeouts & Error Cleanup**: Every scanner subprocess is governed by a 120-second timeout. If a scanner exceeds this duration or encounters an unhandled execution exception, `kill_process_tree` is immediately invoked to recursively terminate the scanner process and all spawned child processes.
 - **Repository Sandbox Guardrails**:
   - Cloned repositories are strictly limited to 50 MB and 5,000 files.
   - Git cloning enforces `core.symlinks=false` and `--no-recurse-submodules`.
   - Workspace post-clone processing forcibly purges `.git/hooks` and any lingering filesystem symlinks.
 
-### Current Isolation Limitations
+### Current Isolation & Shutdown Limitations
 - **No OS-Level Containerization**: Scanner subprocesses run directly under the operating system user account of the Uvicorn process.
 - **No Resource Ceilings**: SecurePulse enforces wall-clock timeouts, but does not enforce OS cgroup memory or CPU quotas on subprocesses. A pathologically complex repository could consume high RAM during Semgrep AST generation.
-- **Recommendation**: For heightened isolation, run the backend within a dedicated virtual machine or container with hard resource limits (`--memory=2g --cpus=2`).
+- **Application Shutdown vs. Subprocess Termination**:
+  - During server shutdown (`scan_queue.shutdown(wait=False)` in `app.main`), the scan queue stops accepting new requests and cancels unstarted tasks (`cancel_futures=True`). However, `wait=False` does **not** forcefully terminate actively running worker threads or active scanner subprocesses.
+  - Application shutdown does not explicitly terminate active scanner subprocesses. Do not assume that terminating the FastAPI parent process automatically terminates its child processes, particularly on Windows where orphaned child processes can persist independently. While scanner timeout handling normally terminates the process tree while the application is running, server shutdown does not guarantee that this timeout cleanup will complete. Administrators should avoid stopping the service during active scans.
+  - Upon subsequent application startup, `recover_abandoned_scans(db)` inspects the database and automatically marks any scans left in `queued` or `running` state as `failed`, ensuring database consistency is restored without orphan locks.
+  - *Operational Guidance*: Administrators should verify that no scans are actively running before gracefully stopping the SecurePulse service.
+- **Recommendation**: For heightened isolation and hard resource limits, run the backend within a dedicated virtual machine or container with explicit resource caps (`--memory=2g --cpus=2`).
 
 ---
 
