@@ -2,7 +2,7 @@
 
 > **Intelligent DevSecOps Risk Analysis Platform** — A comprehensive security scanning dashboard that inspects public GitHub repositories for code vulnerabilities, dependency flaws, and exposed secrets, aggregates findings into a unified schema, and computes an explainable 0–100 risk score.
 
-Built as a solo B.Tech Computer Science capstone project demonstrating production-grade software engineering, secure coding practices, and defensive architecture.
+Built as a B.Tech Computer Science capstone project demonstrating production-grade software engineering, secure coding practices, and defensive architecture.
 
 ---
 
