@@ -34,3 +34,6 @@ Only with trustworthy labeled data. Document source/features/splits/baseline/met
 
 ## Phase 10 — Hardening/demo
 Security review, tests, setup guide, controlled demo repo, known limitations. README must describe actual implementation, not plans.
+
+---
+*Note: Test counts in roadmap milestone descriptions reflect historical checkpoints at the time each milestone was reached. Subsequent hardening phases (Phases 10 through 11) expanded backend test coverage to 507 historically confirmed passing tests.*

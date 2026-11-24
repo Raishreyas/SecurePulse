@@ -3,19 +3,23 @@
 Update at the end of every agent session. This is the source of truth when quota runs out.
 
 ## Current phase
-Phase 11 — Demonstration Readiness & Scanner Reliability.
+Phase 13 — Repository Audit, Documentation Synchronization & Verification.
 
 ## Current task
-Phase 11B.2 complete (Scanner Encoding & Maven Coordinate Hardening). Ready for manual verification.
+Phase 13B complete (Documentation Synchronization and Audit Corrections). Ready for Phase 13C (Repository Hygiene) and Phase 13D (Full Verification Run).
 
 ## Confirmed decisions
 - Solo developer; Google Antigravity.
 - React + Vite + Material UI.
 - Python + FastAPI.
-- SQLite/SQLAlchemy initially.
-- GitHub repository integration; begin with public repositories.
-- Planned scanners: Semgrep, OSV-Scanner, Gitleaks.
-- Planned ML: Scikit-learn only after trustworthy labeled data exists.
+- SQLite/SQLAlchemy (single-instance, WAL mode, foreign keys enabled, busy timeout 5000ms).
+- GitHub repository integration; public HTTPS repositories.
+- Integrated scanners: Semgrep, OSV-Scanner, Gitleaks (CLI subprocess adapters with bounded execution).
+- Machine Learning classification: Scikit-learn deferred until reliable labeled training data exists; all current risk scoring is deterministic and rule-based.
+- Bounded in-process scan queue: single worker (`max_workers=1`), bounded pending queue (`max_pending=5`).
+- Crash/restart recovery: `recover_abandoned_scans` marks abandoned queued/running scans as failed on startup.
+- Application shutdown: does not explicitly terminate active scanner subprocesses; child processes on Windows may detach and persist if not gracefully completed.
+- Controlled private deployment: documented in `DEPLOYMENT.md` (single Uvicorn worker `--workers 1`, trusted reverse proxy headers, TLS termination).
 
 ## Completed
 - Product direction and technology stack selected.
@@ -396,21 +400,71 @@ Phase 11B.2 complete (Scanner Encoding & Maven Coordinate Hardening). Ready for 
   - `backend/tests/test_path_normalization.py`:
     - Added `test_path_normalization_unicode_and_spaces` verifying path normalization handles Unicode characters (Cyrillic, accents), spaces in folder/file names, and rejects directory traversal with Unicode segments.
 
+- **Phase 11B.2.1 complete (Maven Fingerprint Consistency Fix):**
+  - `backend/app/services/fingerprint_service.py`:
+    - Resolved fingerprint discrepancy where identical Maven dependency coordinates in different lockfile formats produced divergent SHA-256 hashes.
+    - Preserved full `groupId:artifactId` coordinates consistently in canonical fingerprint payload construction.
+  - `backend/tests/test_fingerprint.py`:
+    - Verified `test_extract_dependency_coordinates_maven_colon` passes with stable hashes.
+
+- **Phase 11B.3 complete (Read-only Scanner & Finding Integrity Audit):**
+  - Conducted comprehensive read-only audit across scanner execution, output parsing, fingerprinting, deduplication, persistence, and severity propagation across 501 baseline tests.
+  - Identified reliability targets: Gitleaks Windows UTF-8 decoding and monorepo regression coverage, and advisory identity normalization for third-party IDs.
+
+- **Phase 11B.4 & 11B.4.1 complete (Gitleaks Windows Encoding & Monorepo Hardening):**
+  - `backend/app/scanners/gitleaks.py`:
+    - Added `encoding="utf-8"` and `errors="replace"` to subprocess Popen invocation and report-file JSON loading, preventing Windows system codepage (`cp1252`) decoding crashes on non-ASCII findings.
+    - Forwarded proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`) in `FORWARDED_ENV_VARS`.
+  - `backend/tests/test_gitleaks_adapter.py`:
+    - Added 5 regression tests covering UTF-8 Popen encoding, proxy environment forwarding, and monorepo path handling.
+    - Added missing `import os` test import correction (506 tests passing).
+
+- **Phase 11B.5 & 11B.5.1 complete (Advisory Identity Normalization):**
+  - `backend/app/services/fingerprint_service.py`:
+    - Replaced selective CVE/GHSA normalization with uniform uppercase normalization (`clean_rule_id.upper()`) for dependency findings, ensuring third-party advisory formats (e.g., `PYSEC-`, `RUSTSEC-`, `GO-`) generate identical fingerprints regardless of source casing.
+  - `backend/app/scanners/osv_parser.py`:
+    - Normalized fallback vulnerability IDs to uppercase (`clean_id.upper()`).
+  - `backend/tests/test_fingerprint.py` & `test_osv_parser.py`:
+    - Added regression coverage for mixed-case PyPI, Rust, and Go advisory IDs.
+
+- **Phase 11B.6 & 11B.6.1 complete (Semgrep Proxy Environment Forwarding):**
+  - `backend/app/scanners/semgrep.py`:
+    - Aligned Semgrep's `FORWARDED_ENV_VARS` allowlist with OSV and Gitleaks by adding `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (with lowercase fallback support), ensuring Semgrep functions in corporate and university proxy environments.
+  - `backend/tests/test_semgrep_adapter.py`:
+    - Added `test_semgrep_proxy_env_forwarding`.
+    - Last historically confirmed backend test baseline: **507 passed**.
+
+- **Phase 12A complete (Deployment Readiness & Production Hardening Audit):**
+  - Conducted comprehensive read-only audit across configuration, API security, reverse-proxy interaction, database persistence, scan queue, scanner runtime, and frontend delivery.
+  - Executive verdict: *Ready only for controlled private deployment* (due to single-worker queue, SQLite concurrency bounds, and reverse-proxy IP attribution dynamics).
+
+- **Phase 12B.0.1 complete (Uvicorn Reverse Proxy Configuration Verification):**
+  - Read-only technical verification establishing that Uvicorn 0.32.1 natively provides `ProxyHeadersMiddleware` (`proxy_headers=True`, default loopback trust `127.0.0.1,::1`). Verified that custom `X-Forwarded-For` parsing in `LoginRateLimiter` is unnecessary.
+
+- **Phase 12B.1, 12B.1.1, 12B.1.2, 12B.1.3 complete (Controlled Private Deployment Guide & Hardening):**
+  - Created `DEPLOYMENT.md` providing an operational runbook for controlled private deployment: single-worker execution (`--workers 1`), Uvicorn trusted proxy header configuration (`--forwarded-allow-ips`), illustrative Nginx reverse proxy configuration with TLS termination, environment template, CLI admin creation, atomic SQLite WAL online backups, scanner runtime bounds, and pre-deployment checklist.
+  - Conducted technical audit (Phase 12B.1.1) and applied precision accuracy corrections (Phases 12B.1.2 and 12B.1.3): corrected `VITE_API_BASE_URL` build fallback, corrected scratch workspace path (`/tmp/securepulse_scans` / `%TEMP%\securepulse_scans`), aligned admin CLI prompts, added working directory context, replaced architecture diagram with 100% clean ASCII, and detailed exact scanner environment allowlists and application shutdown vs. subprocess termination boundaries.
+
+- **Phase 13A complete (Repository & Documentation Audit):**
+  - Comprehensive read-only audit of repository structure, documentation consistency, backend and frontend completeness, scanner integrations, Git hygiene, and technical debt. Verdict: *Approved with Corrections*.
+
+- **Phase 13B complete (Documentation Synchronization and Audit Corrections):**
+  - Updated `README.md` to reference the last historically confirmed 507 passing backend tests.
+  - Updated `docs/IMPLEMENTATION_ROADMAP.md` clarifying historical milestone test counts.
+  - Verified `DEPLOYMENT.md` accurately describes scanner subprocess shutdown and restart recovery behaviors.
+  - Brought `PROJECT_STATE.md` up to date through Phase 13B.
+
 ## Tests
-Baseline prior to Phase 11B.2: 497 passed.
-4 new regression tests added across test suites.
+- The backend test suite last had 507 passing tests (historically confirmed at Phase 11B.6.1).
+- This is a historical result, not a newly executed runtime verification during documentation tasks.
+- Frontend test suite: 16 passing unit tests in `frontend/src/` (`client.test.js`, `exportUtils.test.js`).
 
 ## Blockers
 None.
 
 ## Exact next task
-Execute the manual verification suite in PowerShell to verify all 501 backend tests pass:
-```powershell
-cd D:\Shreyas\Projects\SecurePulse\backend
-.\.venv\Scripts\Activate.ps1
-pytest -q
-```
-Then restart the backend server and trigger a demonstration scan.
+Phase 13C: Repository hygiene cleanup (configure local Git safe directory exception, remove redundant root `.venv/` and obsolete database backup `backend/securepulse-before-scan-migration.db`).
+Followed by Phase 13D: Run the full test suite (`pytest -v` in `backend/` and `npm test` in `frontend/`) to re-verify the historical 507-test baseline on the active workspace.
 
 ## Resume
-Read `AGENTS.md`, `README.md`, and this file. All Phase 10 milestones and Phase 11 hardening fixes are complete.
+Read `AGENTS.md`, `README.md`, `DEPLOYMENT.md`, and this file. All Phase 11 hardening fixes, Phase 12 deployment guides, and Phase 13 documentation updates are complete.

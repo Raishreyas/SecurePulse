@@ -203,7 +203,7 @@ cd D:\Shreyas\Projects\SecurePulse\backend
 # 2. Run backend authentication and rate limiting tests
 .\.venv\Scripts\python.exe -m pytest tests/test_rate_limiter.py tests/test_auth_api.py -v
 
-# 3. Run full backend test suite (481 tests)
+# 3. Run full backend test suite (The backend test suite last had 507 passing tests)
 .\.venv\Scripts\python.exe -m pytest -v
 
 # 4. Run frontend unit tests (16 tests)
@@ -239,7 +239,7 @@ SecurePulse/
 │   │   ├── scanners/       # Semgrep, OSV-Scanner, Gitleaks adapters & parsers
 │   │   ├── schemas/        # Pydantic schemas and DTOs
 │   │   └── services/       # Scan queue, snapshot, workspace, risk scoring
-│   ├── tests/              # Backend test suites (481 tests)
+│   ├── tests/              # Backend test suites (last historically confirmed: 507 passing tests)
 │   └── requirements.txt    # Pinned Python dependencies
 ├── frontend/
 │   ├── src/
